@@ -386,8 +386,10 @@ def snapshot(client):
     # The daemon names a custom profile but does not report its firmware base.
     # Read this cached metadata only on events; never read live PPT values.
     result = host.run(['cat', '/sys/firmware/acpi/platform_profile'], timeout=5, as_deck=True)
-    if result.rc == 0 and result.out.strip() in profiles.BASES:
-        state['platform_profile'] = result.out.strip()
+    if result.rc == 0:
+        normalized = profiles.normalize_platform_profile(result.out)
+        if normalized in profiles.BASES:
+            state['platform_profile'] = normalized
     profiles.sync_active_from_backend(state)
     # A named profile an older build mirrored with Boondock's sub-floor limits
     # (#203): rebuild it while inactive. Save-only, so no live hardware write;

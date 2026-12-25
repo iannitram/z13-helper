@@ -103,7 +103,13 @@ class ProfileControl(QObject):
 
     def switch(self, name):
         """Apply profile `name` (hooks included) in the background."""
-        if name == self.active_name() or name == self.pending_name:
+        if name == self.pending_name:
+            return
+        if name == self.active_name():
+            live_base = profiles.live_platform_profile()
+            if live_base not in profiles.BASES or live_base == self.active().get("base"):
+                return
+            self.reapply_active()
             return
         if not self.writes_allowed():
             self.message.emit("Unsupported machine: hardware controls are disabled")

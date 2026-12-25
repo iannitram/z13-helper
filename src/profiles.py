@@ -113,6 +113,35 @@ BALANCED_CURVE = [[20, 20], [40, 20], [50, 35], [60, 55],
 # Built-in names follow G-Helper (Silent / Balanced / Turbo); z13ctl's bases
 # are quiet / balanced / performance.
 BUILTIN_FOR_BASE = {"quiet": "Silent", "balanced": "Balanced", "performance": "Turbo"}
+BUILTIN_BASES = {
+    "Silent": "quiet",
+    "Balanced": "balanced",
+    "Turbo": "performance",
+    "Boondock": "quiet",
+}
+PLATFORM_PROFILE_PATH = "/sys/firmware/acpi/platform_profile"
+PLATFORM_PROFILE_ALIASES = {
+    "low-power": "quiet",
+    "quiet": "quiet",
+    "balanced": "balanced",
+    "performance": "performance",
+}
+
+
+def normalize_platform_profile(value):
+    """Map a kernel sysfs or z13ctl platform_profile token to BASES, or None."""
+    if not isinstance(value, str):
+        return None
+    return PLATFORM_PROFILE_ALIASES.get(value.strip().lower())
+
+
+def live_platform_profile(path=PLATFORM_PROFILE_PATH):
+    """Read the firmware platform profile currently in force from sysfs, or None."""
+    try:
+        with open(path) as f:
+            return normalize_platform_profile(f.read())
+    except OSError:
+        return None
 
 LEGACY_NAMES = {            # z13-* script name  ->  profile name
     "maximum-throughput": "Turbo",
@@ -532,6 +561,23 @@ def _migrate_builtin_fan_curve(p):
     return True
 
 
+def _migrate_builtin_base(p):
+    """Heal a built-in mode whose firmware base drifted from its mode identity.
+
+    Built-in modes correspond directly to their firmware bases (Silent=quiet,
+    Balanced=balanced, Turbo=performance, Boondock=quiet). An older backend
+    snapshot sync could copy a transient sysfs `balanced` into the active
+    profile's `base`; repair that on load while keeping the user's other settings.
+    """
+    if p.get("builtin") is not True:
+        return False
+    expected = BUILTIN_BASES.get(p.get("name"))
+    if expected is None or p.get("base") == expected:
+        return False
+    p["base"] = expected
+    return True
+
+
 def _max_fans_curve_migration(store):
     if not isinstance(store, dict) or not isinstance(store.get("profiles"), list):
         return None
@@ -637,10 +683,12 @@ def _sanitize_store(store):
     for p in store["profiles"]:
         if isinstance(p, dict):
             _sync_goal(p)   # a bad goal is dropped, not the whole profile
+            if p.get("base") in BASES:
+                curve_migrated = _migrate_builtin_fan_curve(p) or curve_migrated
+                curve_migrated = _migrate_boondock_tdp(p) or curve_migrated
+                curve_migrated = _migrate_builtin_base(p) or curve_migrated
         if _loaded_profile_ok(p) and p["name"] not in seen:
             seen.add(p["name"])
-            curve_migrated = _migrate_builtin_fan_curve(p) or curve_migrated
-            curve_migrated = _migrate_boondock_tdp(p) or curve_migrated
             good.append(p)
     if not good:
         return None, True
@@ -789,15 +837,18 @@ def sync_active_from_backend(state):
             name = backend_name
             if get_profile(name, store):
                 name = f"Backend {name}"
-            selected = {"name": name, "base": "balanced", "builtin": False,
+            initial_base = normalize_platform_profile(state.get("platform_profile")) or "balanced"
+            selected = {"name": name, "base": initial_base, "builtin": False,
                         "z13ctl_profile": backend_name, "hooks": {"enter": "", "exit": ""}}
             store["profiles"].append(selected)
         if selected is None:
             return None
         store["active"] = selected["name"]
         if isinstance(custom, dict):
-            if state.get("platform_profile") in BASES:
-                selected["base"] = state["platform_profile"]
+            # z13ctl named profiles do not store or restore `platform_profile`
+            # (upstream leaves platform_profile ownership to the desktop), so a
+            # transient boot/powerdevil sysfs reading must never overwrite an
+            # app profile's saved `base`.
             tdp = custom.get("tdp")
             selected["tdp"] = ({"pl1": tdp["pl1_spl"], "pl2": tdp["pl2_sppt"],
                                 "pl3": tdp["fppt"], "force": tdp["pl1_spl"] > 75}
@@ -972,6 +1023,9 @@ def validate(p):
         raise ValueError(f"{name!r} is a z13ctl backend name, not a profile name")
     if p.get("base") not in BASES:
         raise ValueError(f"base must be one of {BASES}")
+    expected_base = BUILTIN_BASES.get(name) if p.get("builtin") is True else None
+    if expected_base is not None and p.get("base") != expected_base:
+        raise ValueError(f"built-in profile {name!r} must use base {expected_base!r}")
     tdp = p.get("tdp")
     if tdp is not None:
         if not isinstance(tdp, dict):

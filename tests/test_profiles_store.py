@@ -832,3 +832,41 @@ def test_backend_name_check_matches_only_generated_names():
     assert not profiles.is_backend_name("Balanced")
     assert not profiles.is_backend_name("z13h-Balanced-5386ea5d")
     assert not profiles.is_backend_name(None)
+
+
+def test_corrupted_builtin_base_is_healed_on_load_with_backup(profiles_env):
+    """Regression: a built-in Turbo whose base drifted to 'balanced' on disk is healed
+    back to 'performance' while preserving user overrides (battery_limit, brightness)."""
+    bad = {"version": 1, "active": "Turbo", "profiles": profiles.default_profiles()}
+    turbo = next(p for p in bad["profiles"] if p["name"] == "Turbo")
+    turbo["base"] = "balanced"
+    turbo["battery_limit"] = 81
+    original = json.dumps(bad, indent=2)
+    profiles_env.store.parent.mkdir(parents=True, exist_ok=True)
+    profiles_env.store.write_text(original)
+
+    store = profiles.load_store()
+    healed = next(p for p in store["profiles"] if p["name"] == "Turbo")
+    assert healed["base"] == "performance"
+    assert healed["battery_limit"] == 81
+    assert stored(profiles_env)["profiles"][2]["base"] == "performance"
+    backups = list(profiles_env.store.parent.glob("profiles.json.corrupt-*"))
+    assert len(backups) == 1 and backups[0].read_text() == original
+
+
+def test_validate_rejects_builtin_with_mismatched_base():
+    for name, expected in profiles.BUILTIN_BASES.items():
+        wrong = "balanced" if expected != "balanced" else "quiet"
+        with pytest.raises(ValueError, match="built-in profile"):
+            profiles.validate(custom(name, builtin=True, base=wrong))
+
+
+def test_normalize_platform_profile_maps_kernel_low_power_to_quiet(tmp_path):
+    assert profiles.normalize_platform_profile("low-power\n") == "quiet"
+    assert profiles.normalize_platform_profile("quiet") == "quiet"
+    assert profiles.normalize_platform_profile("balanced") == "balanced"
+    assert profiles.normalize_platform_profile("performance") == "performance"
+    assert profiles.normalize_platform_profile("custom") is None
+    p = tmp_path / "platform_profile"
+    p.write_text("low-power\n")
+    assert profiles.live_platform_profile(str(p)) == "quiet"

@@ -213,15 +213,22 @@ def test_profile_set_uses_edit_for_a_hardware_field(owner, profiles_env, capsys)
 
 
 def test_profile_set_applies_every_non_hardware_field(owner, profiles_env, capsys):
+    profiles.create_profile("Travel", from_name="Turbo")
     calls, record = owner
     record("edit")
     data = run_json(
-        capsys, ["profile", "set", "Turbo", "--base", "quiet", "--max-fans", "on"]
+        capsys, ["profile", "set", "Travel", "--base", "quiet", "--max-fans", "on"]
     )
     assert data["updated"] == ["base", "max_fans"]
     assert [call[1][1] for call in calls] == ["base", "max_fans"]
     assert all(call[1][0]["base"] == "quiet" for call in calls)
     assert all(call[1][0]["max_fans"] is True for call in calls)
+
+
+def test_profile_set_rejects_changing_builtin_base(profiles_env, capsys):
+    assert cli.main(["profile", "set", "Turbo", "--base", "quiet", "--json"]) == 2
+    data = json.loads(capsys.readouterr().out)
+    assert data["ok"] is False and "built-in profile 'Turbo'" in data["error"]
 
 
 def test_profile_set_requires_a_field(profiles_env, capsys):
@@ -492,6 +499,8 @@ def test_profile_set_rejects_mixed_tdp_forms(owner, profiles_env, capsys, rail):
 def test_profile_set_reports_failed_apply_steps(
     owner, profiles_env, monkeypatch, capsys, field_args
 ):
+    profiles.create_profile("Travel", from_name="Balanced")
+    profiles.set_active("Travel")
     calls, record = owner
     record("set_max_fans")
     monkeypatch.setattr(
@@ -499,7 +508,7 @@ def test_profile_set_reports_failed_apply_steps(
             ("profile", True, "balanced"), ("fans", False, "curve write failed")
         ]
     )
-    assert cli.main(["profile", "set", "Balanced", *field_args, "--json"]) == 1
+    assert cli.main(["profile", "set", "Travel", *field_args, "--json"]) == 1
     data = json.loads(capsys.readouterr().out)
     assert data["ok"] is False and "fans: curve write failed" in data["error"]
     assert calls == []

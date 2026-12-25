@@ -507,6 +507,16 @@ def check_fans(r, settle):
     max_on = max_fans_state.is_enabled()
     store = profiles.load_store(create=False)   # read-only: never seed the store from here
     prof = profiles.get_profile(store.get("active"), store) or {}
+    live_prof = profiles.normalize_platform_profile(s.get_platform_profile())
+    want_base = prof.get("base")
+    if live_prof in profiles.BASES and want_base in profiles.BASES:
+        r.add(
+            GREEN if live_prof == want_base else RED,
+            "platform profile",
+            f"{live_prof} (matches {prof.get('name', '?')})"
+            if live_prof == want_base
+            else f"firmware is {live_prof}, but active profile {prof.get('name', '?')} expects {want_base}",
+        )
     want_custom = max_on or bool(prof.get("fan_curve"))
     enabled = s.custom_fan_curve_enabled()
     want = "custom (Max Fans 100%)" if max_on else "custom curve" if want_custom else "firmware auto"

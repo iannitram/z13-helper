@@ -52,7 +52,7 @@ _spec.loader.exec_module(m)
 _HOME = tempfile.mkdtemp(prefix="z13-decky-home-")
 REAL = {}   # the real values, for the tests that check the paths themselves
 for _name in ("SHARED_CONFIG", "MAX_FANS_STATE", "PROFILES_STORE", "FAN_TRACE",
-              "TIMELINE_PATH", "OS_RELEASE_PATH",
+              "TIMELINE_PATH", "OS_RELEASE_PATH", "PLATFORM_PROFILE_PATH",
               "LIGHTBAR_STAMP", "LIGHTBAR_DAEMON_STAMP", "DESKTOP_APP_SOCKET",
               "DESKTOP_APP_USER_QUIT", "INSTALL_JSON"):
     if hasattr(m, _name):
@@ -1077,3 +1077,35 @@ class LightbarRecoveryTest(unittest.TestCase):
         self.assertTrue(timed_out)
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(recover_called), 0)
+
+
+class PlatformProfileAccuracyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="z13-plat-")
+        self.plat = os.path.join(self.dir, "platform_profile")
+        self.store = os.path.join(self.dir, "profiles.json")
+        self._orig = m.PLATFORM_PROFILE_PATH, m.PROFILES_STORE
+        m.PLATFORM_PROFILE_PATH = self.plat
+        m.PROFILES_STORE = self.store
+
+    def tearDown(self):
+        m.PLATFORM_PROFILE_PATH, m.PROFILES_STORE = self._orig
+
+    def test_kernel_low_power_maps_to_quiet(self):
+        with open(self.plat, "w") as f:
+            f.write("low-power\n")
+        self.assertEqual(m._current_platform_profile(), "quiet")
+
+    def test_power_state_flags_firmware_drift_when_active_profile_base_differs(self):
+        with open(self.store, "w") as f:
+            json.dump({"version": 1, "active": "Turbo",
+                       "profiles": [{"name": "Turbo", "builtin": True, "base": "performance",
+                                     "tdp": None, "battery_limit": 80, "brightness": "high"}]}, f)
+        with open(self.plat, "w") as f:
+            f.write("balanced\n")
+        state = m.power_state()
+        self.assertIn("Firmware is running in balanced (Turbo expects performance)", state["tdp_note"])
+
+        with open(self.plat, "w") as f:
+            f.write("performance\n")
+        self.assertEqual(m.power_state()["tdp_note"], "")

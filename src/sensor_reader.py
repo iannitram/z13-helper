@@ -143,7 +143,8 @@ class SensorReader:
         """The firmware platform profile in force (quiet/balanced/performance/...)."""
         try:
             with open(PLATFORM_PROFILE) as f:
-                return f.read().strip()
+                raw = f.read().strip()
+            return "quiet" if raw.lower() == "low-power" else raw
         except OSError:
             return None
 

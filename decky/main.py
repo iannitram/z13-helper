@@ -634,21 +634,37 @@ def _read_int(path):
         return None
 
 
+PLATFORM_PROFILE_PATH = "/sys/firmware/acpi/platform_profile"
+_PLATFORM_PROFILE_ALIASES = {
+    "low-power": "quiet",
+    "quiet": "quiet",
+    "balanced": "balanced",
+    "performance": "performance",
+}
+
+
+def _live_platform_profile(path=None):
+    """Live firmware platform_profile normalized to quiet/balanced/performance, or None."""
+    try:
+        with open(path or PLATFORM_PROFILE_PATH) as f:
+            raw = f.read().strip().lower()
+        return _PLATFORM_PROFILE_ALIASES.get(raw)
+    except OSError:
+        return None
+
+
 def _current_platform_profile():
     """Firmware profile in force, from sysfs. `z13ctl profile --get` says
     "custom" whenever one of z13ctl's own (1.3+) profiles is active."""
-    try:
-        with open("/sys/firmware/acpi/platform_profile") as f:
-            v = f.read().strip().lower()
-        if v in ("quiet", "balanced", "performance"):
-            return v
-    except OSError:
-        pass
+    v = _live_platform_profile()
+    if v is not None:
+        return v
     _, out = _run([Z13CTL, "profile", "--get"])
     low = out.lower()
-    for tok in ("performance", "balanced", "quiet"):
+    for tok, mapped in (("performance", "performance"), ("balanced", "balanced"),
+                        ("quiet", "quiet"), ("low-power", "quiet")):
         if tok in low:
-            return tok
+            return mapped
     return "balanced"
 
 
@@ -791,6 +807,12 @@ def power_state():
         st = power_range.tdp_status(tdp, ranges)
         pl = (st["accepted"]["pl1"], st["accepted"]["pl2"], st["accepted"]["pl3"])
         note = st["note"]
+    live_base = _live_platform_profile()
+    want_base = p.get("base")
+    if live_base is not None and want_base in _PLATFORM_PROFILE_ALIASES and live_base != want_base:
+        drift = (f"Firmware is running in {live_base} ({p.get('name', 'profile')} expects "
+                 f"{want_base}); re-select the profile to re-apply.")
+        note = f"{drift} {note}".strip() if note else drift
     live_bl = _live_battery_limit()
     bl = live_bl if live_bl is not None else p.get("battery_limit")
     # Last level set from this panel, else the desktop app's (config.json, read only),

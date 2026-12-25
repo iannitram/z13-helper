@@ -133,12 +133,12 @@ class HardwareController:
         """
         try:
             with open("/sys/firmware/acpi/platform_profile") as f:
-                v = f.read().strip().lower()
+                v = profiles.normalize_platform_profile(f.read())
             if v in ("quiet", "balanced", "performance"):
                 return v
         except OSError:
             pass
-        v = self.get_profile().strip().lower()
+        v = profiles.normalize_platform_profile(self.get_profile())
         return v if v in ("quiet", "balanced", "performance") else "balanced"
 
     def set_battery_limit(self, limit_percent: int):

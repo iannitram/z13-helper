@@ -532,6 +532,15 @@ def cmd_profile_set(args):
         updated.append(field)
 
     if args.base is not None:
+        expected_base = (
+            profiles.BUILTIN_BASES.get(profile["name"])
+            if profile.get("builtin") is True
+            else None
+        )
+        if expected_base is not None and args.base != expected_base:
+            raise _InputError(
+                f"built-in profile {profile['name']!r} must use base {expected_base!r}"
+            )
         change("base", args.base)
     if args.tdp is not None or any(v is not None for v in (args.pl1, args.pl2, args.pl3)):
         if args.tdp is not None:
