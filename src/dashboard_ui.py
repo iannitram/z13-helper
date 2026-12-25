@@ -851,13 +851,22 @@ class DashboardUI(QMainWindow):
             self._highlight_brightness(("off", "low", "medium", "high")[level])
         active = self.control.shown()       # the clicked profile lights up at once
         name = active["name"]
-        # Beside the title: "Balanced · custom curve · 20 W" (the profile, then what it overrides)
-        extras = (["custom curve"] if active.get("fan_curve") else []) + (
-            [f"{active['tdp']['pl1']} W"] if active.get("tdp") else [])
-        self.perf.value.setText(" · ".join([name] + extras))
         builtin = name in self._tiles
+        live_base = profiles.normalize_platform_profile(self.sensors.get_platform_profile())
+        self._live_base = live_base
+        drifted = (not self.control.pending_name
+                   and live_base in profiles.BASES
+                   and live_base != active.get("base"))
+        # Beside the title: "Balanced · custom curve · 20 W" (the profile, then what it overrides,
+        # plus an explicit warning if the live firmware platform_profile drifted underneath).
+        extras = ([] if builtin or not active.get("base") else [active["base"]])
+        extras += (["custom curve"] if active.get("fan_curve") else []) + (
+            [f"{active['tdp']['pl1']} W"] if active.get("tdp") else [])
+        if drifted:
+            extras.append(f"⚠ firmware: {live_base}")
+        self.perf.value.setText(" · ".join([name] + extras))
         for n, t in self._tiles.items():
-            t.setChecked(n == name)
+            t.setChecked(n == name and not drifted)
         self.fans_tile.setChecked(not builtin)
         self.fans_tile.setAccent(ACCENT_FOR_BASE.get(active.get("base"), STANDARD) if not builtin else CUSTOM)
         names = self.control.names()
@@ -1338,6 +1347,9 @@ class DashboardUI(QMainWindow):
             pass
         # Decides and enqueues only; the recovery runs on the worker.
         self._show_fan_message(self._fan_runner.tick())
+        live_base = profiles.normalize_platform_profile(self.sensors.get_platform_profile())
+        if live_base != getattr(self, "_live_base", None):
+            self._refresh_profile_ui()
         if self.isVisible():
             self._sync_screen_brightness()
 

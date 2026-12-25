@@ -375,3 +375,39 @@ def test_deleting_the_active_profile_falls_back_to_balanced_and_applies(daemon, 
     result = authority.delete_profile('Travel')
     assert result == {'removed': 'Travel', 'active': 'Balanced', 'steps': []}
     assert applied == ['Balanced']
+
+
+def test_boot_snapshot_with_balanced_sysfs_never_overwrites_existing_profile_base(
+    daemon, fake_host
+):
+    """Regression: z13ctl named profiles do not restore platform_profile, so a boot
+    or external snapshot reading 'balanced' from sysfs while Turbo (or a custom
+    quiet profile) is active in z13ctl must never clobber the profile's saved base."""
+    daemon.ensure_named_profile(profiles.get_profile('Turbo'))
+    charger = profiles.create_profile('65 watt charger')
+    charger['base'] = 'quiet'
+    charger['tdp'] = {'pl1': 28, 'pl2': 35, 'pl3': 45, 'force': False}
+    profiles.upsert_profile(charger)
+    daemon.ensure_named_profile(charger)
+
+    # Simulate cold boot before z13-restore-profile: z13ctl has Turbo's named profile
+    # selected, while BIOS sysfs platform_profile is still 'balanced'.
+    daemon.state['profile'] = TUR
+    fake_host.fail('platform_profile', rc=0, out='balanced\n', times=2)
+    authority.snapshot(daemon)
+    assert profiles.active_name() == 'Turbo'
+    assert profiles.get_profile('Turbo')['base'] == 'performance'
+
+    # Custom profile's saved 'quiet' base is likewise preserved when sysfs says 'balanced'.
+    daemon.state['profile'] = Z13CtlClient.mapped_profile_name(charger)
+    authority.snapshot(daemon)
+    assert profiles.active_name() == '65 watt charger'
+    assert profiles.get_profile('65 watt charger')['base'] == 'quiet'
+
+    # A brand-new external z13ctl custom profile seeds its initial base from sysfs
+    # (including kernel 7.2's 'low-power' -> 'quiet' alias).
+    daemon.state['custom_profiles']['ext-quiet'] = {'name': 'ext-quiet'}
+    daemon.state['profile'] = 'ext-quiet'
+    fake_host.fail('platform_profile', rc=0, out='low-power\n', times=1)
+    authority.snapshot(daemon)
+    assert profiles.get_profile('ext-quiet')['base'] == 'quiet'

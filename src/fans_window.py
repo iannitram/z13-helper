@@ -369,6 +369,15 @@ class FansWindow(QWidget):
                 row.setEnabled(bool(tdp))
             if self._support is not None:
                 self.apply_capabilities(self._support)   # the profile's values never override the hardware gate
+            else:
+                self.base_combo.setEnabled(True)
+                self.base_combo.setToolTip("")
+            if not custom and self.base_combo.isEnabled():
+                self.base_combo.setEnabled(False)
+                self.base_combo.setToolTip(
+                    "Built-in modes use their matching firmware profile; "
+                    "create a custom profile (＋) to choose another base."
+                )
 
             self.max_fans_cb.setChecked(bool(p.get("max_fans")))
             curve = p.get("fan_curve")
@@ -403,6 +412,8 @@ class FansWindow(QWidget):
         if self._loading:
             return
         p = self._profile()
+        if not p or p.get("builtin"):
+            return
         p["base"] = self.base_combo.currentData()
         self.control.save(p, "base")
 
